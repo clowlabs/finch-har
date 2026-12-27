@@ -7,7 +7,7 @@ This repository provides minimal delta patches (`changes/finch.patch` and `chang
 1. **No Secrets or Private Keys**: Never print, log, or commit certificates, private keys, credentials, or environment secrets.
 2. **No Private Targets or Raw Captures**: Never reference, fetch, or process private target sites, target URLs, or raw HAR/DOM capture files.
 3. **No Live Probing**: Do not probe live third-party endpoints. Verification must remain offline/loopback only.
-4. **Harness Boundary (`status: private-reference`)**: The Python HAR conformance harness is private and not included in this repository. Mark any harness-dependent step (intake, fixture generation, loopback replay, or verdict evaluation) as **unavailable** until a sanitized standalone public harness is published.
+4. **Harness Boundary**: The HAR conformance harness and captures are private and not included in this repository. Harness-dependent verification is unavailable here. See the [public setup manifest](setup-manifest.yaml).
 5. **Attribution & Licensing**: Preserve upstream Apache-2.0 [LICENSE](LICENSE) and [NOTICE](NOTICE) (Fingerproxy copyright attribution). Do not claim upstream authorship or upstream endorsement.
 
 ## Prerequisites & Directory Layout
@@ -18,7 +18,7 @@ This repository provides minimal delta patches (`changes/finch.patch` and `chang
   - Reference builds were verified on Go `1.27.0` (`windows/amd64`) and Go `1.27.3` (`darwin/arm64`).
 - **Sibling Layout Requirement**: `finch/go.mod` adds `replace github.com/0x4D31/fingerproxy => ../fingerproxy`. Both repositories **must** sit side-by-side as sibling directories (`finch/` and `fingerproxy/`).
 
-Recommended workspace layout (create a `work/` directory inside the cloned setup repository so `../changes/*.patch` resolves cleanly):
+Recommended workspace layout (create a `work/` directory inside the cloned setup repository):
 
 ```text
 finch-har/
@@ -51,9 +51,9 @@ Run the following from `finch-har/work/` (create it with `mkdir -p work && cd wo
 2. **Dry-run and apply patches**:
 
    ```bash
-   git -C finch apply --check ../changes/finch.patch
-   git -C fingerproxy apply --check ../changes/fingerproxy.patch
-   git -C finch apply ../changes/finch.patch && git -C fingerproxy apply ../changes/fingerproxy.patch
+   git -C finch apply --check ../../changes/finch.patch
+   git -C fingerproxy apply --check ../../changes/fingerproxy.patch
+   git -C finch apply ../../changes/finch.patch && git -C fingerproxy apply ../../changes/fingerproxy.patch
    ```
 
    (`finch.patch` includes the new test file `internal/proxy/echo_conn_id_test.go` and the `replace` directive in `go.mod`.)
@@ -94,6 +94,3 @@ Run the upstream Go verification suites inside the sibling directories:
   - `fingerproxy`: `go test ./...` passes across all 11 test-bearing packages (`pkg/fingerprint`, `pkg/hack`, `pkg/http2`, `pkg/http2/h2c`, `pkg/http2/hpack`, `pkg/ja4`, `pkg/ja4h`, `pkg/ja4pcap`, `pkg/metadata`, `pkg/proxyserver`, `pkg/reverseproxy`).
   - `finch`: `go vet ./...` exits `0`; `go test ./...` (default CGO enabled) passes across all 13 packages (`cmd/finch`, `internal/admin`, `internal/config`, `internal/fingerprint`, `internal/loader`, `internal/logger`, `internal/proxy`, `internal/rules`, `internal/sse`, `internal/watch`, `pkg/fingerprint`, `pkg/logger`, `pkg/quic`).
   - `finch`: `CGO_ENABLED=0 go build ./cmd/finch` succeeds and produces a working CLI binary (`--help` and `echo --help` exit `0`).
-- **Unverified / Environment-Specific**:
-  - Byte-identical Windows binary reproduction (`SHA-256: 09394a6f388133775d14d54ffd165dfdd9f2ed491bc678e75efec23e0c6d3cf6`) requires Go `1.27.0` on `windows/amd64` with `CGO_ENABLED=0`.
-  - All HAR conformance harness steps (`intake`, `spec`, `verify`, `replay`) are **unavailable** in public environments (`status: private-reference`).

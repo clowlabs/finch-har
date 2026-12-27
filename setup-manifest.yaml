@@ -1,0 +1,72 @@
+schema: clowlabs.setup-manifest/v1
+owner: clowlabs
+profile_url: https://github.com/clowlabs
+
+upstream:
+  finch:
+    repo: https://github.com/0x4D31/finch
+    commit: dab1338816b8277f08c538d21258e656c69f142b
+    commit_short: dab1338
+    license: Apache-2.0
+    go_mod_version: "1.24"
+  fingerproxy:
+    repo: https://github.com/0x4D31/fingerproxy
+    commit: 69308e3d6d1cda7325506961a5bd0ffe83553e90
+    commit_short: 69308e3
+    tag: v1.2.6-finch
+    license: Apache-2.0
+    go_mod_version: "1.21.7"
+
+setup_package:
+  status: public-setup
+  repo_url: https://github.com/clowlabs/finch-har
+  instructions: AGENTS.md
+  notice: NOTICE
+  license: Apache-2.0
+  sibling_layout_required: true
+  patches:
+    - path: changes/finch.patch
+      target_repo: finch
+      base_commit: dab1338816b8277f08c538d21258e656c69f142b
+    - path: changes/fingerproxy.patch
+      target_repo: fingerproxy
+      base_commit: 69308e3d6d1cda7325506961a5bd0ffe83553e90
+
+fork_changes:
+  - id: 1
+    name: echo_cert_key
+    repos: [finch]
+    summary: Add paired certificate and key flags to finch echo.
+  - id: 2
+    name: http_host_and_event_host
+    repos: [finch]
+    summary: Match and log request hosts.
+  - id: 3
+    name: ja4_grease_sigalg_skip
+    repos: [fingerproxy]
+    summary: Skip GREASE signature algorithms in JA4 fingerprints.
+  - id: 4
+    name: h1_rst_count_and_graceful_return
+    repos: [fingerproxy]
+    summary: Count HTTP/1.1 listener errors and return gracefully.
+  - id: 5
+    name: h2_per_stream_metadata_copy
+    repos: [fingerproxy]
+    summary: Isolate captured metadata per HTTP/2 stream.
+  - id: 6
+    name: per_connection_conn_id
+    repos: [finch, fingerproxy]
+    summary: Expose a per-connection identifier in echo details and JSONL events.
+
+build:
+  workdir: finch
+  cgo_enabled: 0
+  command_windows: 'CGO_ENABLED=0 go build -o ../finch.exe ./cmd/finch' # Git Bash
+  command_unix: 'CGO_ENABLED=0 go build -o ../bin/finch ./cmd/finch'
+
+harness:
+  status: private-reference
+
+related_public_repos:
+  - https://github.com/clowlabs/synth-persona-engine
+  - https://github.com/clowlabs/openchamber-skill-bundles
