@@ -1,0 +1,621 @@
+diff --git a/cmd/finch/cli_test.go b/cmd/finch/cli_test.go
+index af7f44a..d17d52a 100644
+--- a/cmd/finch/cli_test.go
++++ b/cmd/finch/cli_test.go
+@@ -231,3 +231,72 @@ listener "a" {
+ 		t.Fatal("expected validation error")
+ 	}
+ }
++
++func runEcho(args []string) (config.Config, error) {
++	var cfg config.Config
++	cmd := &cli.Command{
++		Flags: []cli.Flag{
++			&cli.StringSliceFlag{Name: "listen", Aliases: []string{"l"}, Sources: cli.EnvVars("FINCH_LISTEN"), DefaultText: "0.0.0.0:8443"},
++			&cli.StringFlag{Name: "access-log", Aliases: []string{"o"}, Sources: cli.EnvVars("FINCH_ACCESS_LOG")},
++			&cli.StringFlag{Name: "cert", Aliases: []string{"C"}, Sources: cli.EnvVars("FINCH_CERT")},
++			&cli.StringFlag{Name: "key", Aliases: []string{"K"}, Sources: cli.EnvVars("FINCH_KEY")},
++		},
++		Action: func(ctx context.Context, c *cli.Command) error {
++			var err error
++			cfg, err = buildEchoConfig(c)
++			return err
++		},
++	}
++	err := cmd.Run(context.Background(), append([]string{"echo"}, args...))
++	return cfg, err
++}
++
++func TestEchoCertKeyFlags(t *testing.T) {
++	cfg, err := runEcho([]string{"--listen", "127.0.0.1:8443"})
++	if err != nil {
++		t.Fatalf("runEcho without tls flags: %v", err)
++	}
++	if cfg.Listeners[0].TLS != nil {
++		t.Fatalf("expected nil TLS config when flags unset, got %+v", cfg.Listeners[0].TLS)
++	}
++
++	dir := t.TempDir()
++	certPath := filepath.Join(dir, "leaf.pem")
++	keyPath := filepath.Join(dir, "leaf.key")
++	if err := os.WriteFile(certPath, []byte("cert"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(keyPath, []byte("key"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++
++	if _, err := runEcho([]string{"--cert", certPath}); err == nil || !strings.Contains(err.Error(), "cert and key must both be set") {
++		t.Fatalf("expected cert-only error, got %v", err)
++	}
++	if _, err := runEcho([]string{"--key", keyPath}); err == nil || !strings.Contains(err.Error(), "cert and key must both be set") {
++		t.Fatalf("expected key-only error, got %v", err)
++	}
++
++	origWD, err := os.Getwd()
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Chdir(dir); err != nil {
++		t.Fatal(err)
++	}
++	defer func() { _ = os.Chdir(origWD) }()
++
++	cfg, err = runEcho([]string{"--listen", "127.0.0.1:443", "--cert", "leaf.pem", "--key", "leaf.key"})
++	if err != nil {
++		t.Fatalf("runEcho with cert/key: %v", err)
++	}
++	if cfg.Listeners[0].TLS == nil {
++		t.Fatal("expected non-nil TLS config")
++	}
++	if !filepath.IsAbs(cfg.Listeners[0].TLS.Cert) || !strings.HasSuffix(cfg.Listeners[0].TLS.Cert, "leaf.pem") {
++		t.Fatalf("unexpected resolved cert path: %q", cfg.Listeners[0].TLS.Cert)
++	}
++	if !filepath.IsAbs(cfg.Listeners[0].TLS.Key) || !strings.HasSuffix(cfg.Listeners[0].TLS.Key, "leaf.key") {
++		t.Fatalf("unexpected resolved key path: %q", cfg.Listeners[0].TLS.Key)
++	}
++}
+diff --git a/cmd/finch/main.go b/cmd/finch/main.go
+index fed7a0d..bc592a9 100644
+--- a/cmd/finch/main.go
++++ b/cmd/finch/main.go
+@@ -73,6 +73,8 @@ func main() {
+ 				Flags: []cli.Flag{
+ 					&cli.StringSliceFlag{Name: "listen", Aliases: []string{"l"}, Sources: cli.EnvVars("FINCH_LISTEN"), DefaultText: "0.0.0.0:8443"},
+ 					&cli.StringFlag{Name: "access-log", Aliases: []string{"o"}, Sources: cli.EnvVars("FINCH_ACCESS_LOG")},
++					&cli.StringFlag{Name: "cert", Aliases: []string{"C"}, Sources: cli.EnvVars("FINCH_CERT")},
++					&cli.StringFlag{Name: "key", Aliases: []string{"K"}, Sources: cli.EnvVars("FINCH_KEY")},
+ 				},
+ 				Action: echoAction,
+ 			},
+@@ -249,24 +251,47 @@ func serveAction(ctx context.Context, cmd *cli.Command) error {
+ 	return nil
+ }
+ 
+-func echoAction(ctx context.Context, cmd *cli.Command) error {
++func buildEchoConfig(cmd *cli.Command) (config.Config, error) {
+ 	listens := cmd.StringSlice("listen")
+ 	if len(listens) == 0 {
+ 		listens = []string{loader.DefaultListenBind}
+ 	}
+ 	if len(listens) > 1 {
+-		return errors.New("echo supports a single --listen address")
++		return config.Config{}, errors.New("echo supports a single --listen address")
++	}
++
++	cert, err := loader.AbsFromCWD(cmd.String("cert"))
++	if err != nil {
++		return config.Config{}, err
++	}
++	key, err := loader.AbsFromCWD(cmd.String("key"))
++	if err != nil {
++		return config.Config{}, err
++	}
++	if (cert == "" && key != "") || (cert != "" && key == "") {
++		return config.Config{}, errors.New("cert and key must both be set")
+ 	}
+ 
+ 	cfg := config.Config{
+ 		Defaults:  &config.Defaults{},
+ 		Listeners: []config.ListenerConfig{{ID: "echo", Bind: listens[0]}},
+ 	}
++	if cert != "" {
++		cfg.Listeners[0].TLS = &config.TLSConfig{Cert: cert, Key: key}
++	}
+ 
+ 	// Only set access log if explicitly provided
+ 	if cmd.IsSet("access-log") {
+ 		cfg.Defaults.AccessLog = cmd.String("access-log")
+ 	}
++	return cfg, nil
++}
++
++func echoAction(ctx context.Context, cmd *cli.Command) error {
++	cfg, err := buildEchoConfig(cmd)
++	if err != nil {
++		return err
++	}
+ 
+ 	pf := parsedFlags{
+ 		EchoMode: true,
+diff --git a/go.mod b/go.mod
+index 0463d13..f45d6f2 100644
+--- a/go.mod
++++ b/go.mod
+@@ -106,3 +106,5 @@ require (
+ 	golang.org/x/tools v0.22.0 // indirect
+ 	google.golang.org/protobuf v1.33.0 // indirect
+ )
++
++replace github.com/0x4D31/fingerproxy => ../fingerproxy
+diff --git a/internal/fingerprint/context.go b/internal/fingerprint/context.go
+index 0a81613..b7f0a8f 100644
+--- a/internal/fingerprint/context.go
++++ b/internal/fingerprint/context.go
+@@ -19,7 +19,10 @@ type RequestCtx struct {
+ 	JA4          string
+ 	JA4H         string
+ 	HTTP2        string
++	ConnID       string
+ 	SrcIP        net.IP
++	Host         string
++	ListenerPort string
+ 	Path         string
+ 	Method       string
+ 	Headers      http.Header
+@@ -33,10 +36,19 @@ type RequestCtx struct {
+ func New(r *http.Request) (RequestCtx, error) {
+ 	md, ok := metadata.FromContext(r.Context())
+ 
++	listenerPort := ""
++	if addr, hasLocal := r.Context().Value(http.LocalAddrContextKey).(net.Addr); hasLocal && addr != nil {
++		if _, p, err := net.SplitHostPort(addr.String()); err == nil {
++			listenerPort = p
++		}
++	}
++
+ 	ctx := RequestCtx{
+-		Path:    r.URL.Path,
+-		Method:  r.Method,
+-		Headers: r.Header.Clone(),
++		Host:         r.Host,
++		ListenerPort: listenerPort,
++		Path:         r.URL.Path,
++		Method:       r.Method,
++		Headers:      r.Header.Clone(),
+ 	}
+ 
+ 	host, _, err := net.SplitHostPort(r.RemoteAddr)
+@@ -75,6 +87,7 @@ func New(r *http.Request) (RequestCtx, error) {
+ 	ctx.JA4 = ja4
+ 	ctx.JA4H = ja4h
+ 	ctx.HTTP2 = http2fp
++	ctx.ConnID = md.ConnID
+ 
+ 	return ctx, nil
+ }
+diff --git a/internal/fingerprint/context_test.go b/internal/fingerprint/context_test.go
+index eea6617..e7816fd 100644
+--- a/internal/fingerprint/context_test.go
++++ b/internal/fingerprint/context_test.go
+@@ -4,6 +4,7 @@ import (
+ 	"context"
+ 	"encoding/hex"
+ 	"net"
++	"net/http"
+ 	"net/http/httptest"
+ 	"testing"
+ 
+@@ -31,6 +32,7 @@ func TestNewContextSuccess(t *testing.T) {
+ 
+ 	baseCtx, md := metadata.NewContext(context.Background())
+ 	md.ClientHelloRecord = hexToBytes(t, clientHelloHex)
++	md.ConnID = "conn-7"
+ 	md.ConnectionState.NegotiatedProtocol = "h2"
+ 	md.HTTP2Frames = metadata.HTTP2FingerprintingFrames{
+ 		Settings:              []metadata.Setting{{Id: 3, Val: 100}, {Id: 4, Val: 10485760}, {Id: 2, Val: 0}},
+@@ -46,6 +48,10 @@ func TestNewContextSuccess(t *testing.T) {
+ 	}
+ 
+ 	r := httptest.NewRequest("GET", "https://example.com/foo", nil).WithContext(baseCtx)
++	r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{
++		IP:   net.ParseIP("127.0.0.1"),
++		Port: 18443,
++	}))
+ 	r.RemoteAddr = "192.168.0.1:12345"
+ 	r.Proto = "HTTP/2.0"
+ 	r.ProtoMajor = 2
+@@ -78,6 +84,15 @@ func TestNewContextSuccess(t *testing.T) {
+ 	if ctx.Path != "/foo" {
+ 		t.Fatalf("path mismatch: %s", ctx.Path)
+ 	}
++	if ctx.Host != "example.com" {
++		t.Fatalf("host mismatch: %s", ctx.Host)
++	}
++	if ctx.ListenerPort != "18443" {
++		t.Fatalf("listener port mismatch: %q", ctx.ListenerPort)
++	}
++	if ctx.ConnID != "conn-7" {
++		t.Fatalf("conn_id mismatch: %q", ctx.ConnID)
++	}
+ 	if ctx.Method != "GET" {
+ 		t.Fatalf("method mismatch: %s", ctx.Method)
+ 	}
+diff --git a/internal/logger/jsonl.go b/internal/logger/jsonl.go
+index 7ece091..c6623c6 100644
+--- a/internal/logger/jsonl.go
++++ b/internal/logger/jsonl.go
+@@ -26,12 +26,14 @@ type Event struct {
+ 	DstIP           string            `json:"dstIP"`
+ 	DstPort         int               `json:"dstPort"`
+ 	Method          string            `json:"method"`
++	Host            string            `json:"host"`
+ 	Request         string            `json:"request"`
+ 	Headers         map[string]string `json:"headers"`
+ 	Body            string            `json:"body"`
+ 	BodySha256      string            `json:"bodySha256"`
+ 	ProtocolVersion string            `json:"protocolVersion"`
+ 	UserAgent       string            `json:"userAgent"`
++	ConnID          string            `json:"conn_id,omitempty"`
+ 	JA3             string            `json:"ja3"`
+ 	JA3Raw          string            `json:"ja3Raw"`
+ 	JA4             string            `json:"ja4"`
+diff --git a/internal/logger/request.go b/internal/logger/request.go
+index daad344..0bbf0fb 100644
+--- a/internal/logger/request.go
++++ b/internal/logger/request.go
+@@ -41,12 +41,14 @@ func NewRequestEvent(r *http.Request, ctx fingerprint.RequestCtx, body []byte) E
+ 		DstIP:           dstHost,
+ 		DstPort:         dstPort,
+ 		Method:          r.Method,
++		Host:            r.Host,
+ 		Request:         r.URL.String(),
+ 		Headers:         headers,
+ 		Body:            string(body),
+ 		BodySha256:      hex.EncodeToString(sum[:]),
+ 		ProtocolVersion: r.Proto,
+ 		UserAgent:       r.UserAgent(),
++		ConnID:          ctx.ConnID,
+ 		JA3:             ctx.JA3,
+ 		JA3Raw:          ctx.JA3Raw,
+ 		JA4:             ctx.JA4,
+diff --git a/internal/proxy/echo.go b/internal/proxy/echo.go
+index 7ffa72c..2e85a1c 100644
+--- a/internal/proxy/echo.go
++++ b/internal/proxy/echo.go
+@@ -47,6 +47,7 @@ type tlsInfo struct {
+ 
+ type detailResponse struct {
+ 	UserAgent string   `json:"userAgent"`
++	ConnID    string   `json:"conn_id"`
+ 	HTTP      httpInfo `json:"http"`
+ 	TLS       tlsInfo  `json:"tls"`
+ }
+@@ -122,6 +123,7 @@ func makeDetail(md *metadata.Metadata, r *http.Request, ctx fingerprint.RequestC
+ 
+ 	d := &detailResponse{
+ 		UserAgent: r.UserAgent(),
++		ConnID:    md.ConnID,
+ 		HTTP: httpInfo{
+ 			JA4H:           ctx.JA4H,
+ 			HTTP2:          ctx.HTTP2,
+@@ -228,10 +230,12 @@ func echoHandlerWithLogging(w http.ResponseWriter, r *http.Request, lgr *logger.
+ 		EventTime:       now,
+ 		SrcIP:           r.RemoteAddr,
+ 		Method:          r.Method,
++		Host:            r.Host,
+ 		Request:         r.URL.String(),
+ 		Headers:         make(map[string]string),
+ 		ProtocolVersion: r.Proto,
+ 		UserAgent:       r.UserAgent(),
++		ConnID:          ctx.ConnID,
+ 		JA3:             ctx.JA3,
+ 		JA3Raw:          ctx.JA3Raw,
+ 		JA4:             ctx.JA4,
+diff --git a/internal/proxy/echo_conn_id_test.go b/internal/proxy/echo_conn_id_test.go
+new file mode 100644
+index 0000000..6a70a70
+--- /dev/null
++++ b/internal/proxy/echo_conn_id_test.go
+@@ -0,0 +1,102 @@
++package proxy
++
++import (
++	"context"
++	"encoding/hex"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"testing"
++
++	"github.com/0x4D31/finch/internal/rules"
++	"github.com/0x4D31/fingerproxy/pkg/metadata"
++)
++
++const testClientHelloHex = "1603010128010001240303f0f6e094c19da3bb1b9ad2d58ce7fe994b86217cd14ec57429d1469d05d05c5e20610152e722007ea38d6fc24c89ff04a684a3f5c9e88e8a01844f3db1caeb4b560062130313021301cca9cca8ccaac030c02cc028c024c014c00a009f006b0039ff8500c400880081009d003d003500c00084c02fc02bc027c023c013c009009e0067003300be0045009c003c002f00ba0041c011c00700050004c012c0080016000a00ff01000079002b0009080304030303020301003300260024001d002082251e0d3dfa75ff2a1909274f910bb8cb4e67f4d98a220f97adf3f1086a7a18000b00020100000a000a0008001d001700180019000d00180016080606010603080505010503080404010403020102030010000e000c02683208687474702f312e31"
++
++func TestEchoDetailIncludesTopLevelConnID(t *testing.T) {
++	rawCH, err := hex.DecodeString(testClientHelloHex)
++	if err != nil {
++		t.Fatal(err)
++	}
++	baseCtx, md := metadata.NewContext(context.Background())
++	md.ClientHelloRecord = rawCH
++	md.ConnID = "conn-42"
++	md.ConnectionState.NegotiatedProtocol = "h2"
++
++	r := httptest.NewRequest("GET", "https://example.com/fp/detail", nil).WithContext(baseCtx)
++	r.Header.Set("User-Agent", "test-ua")
++	rr := httptest.NewRecorder()
++	echoHandler(rr, r)
++
++	if rr.Code != http.StatusOK {
++		t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
++	}
++	var payload map[string]any
++	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
++		t.Fatalf("decode /fp/detail: %v", err)
++	}
++	if got, ok := payload["conn_id"].(string); !ok || got != "conn-42" {
++		t.Fatalf("expected top-level conn_id=conn-42, got %#v", payload["conn_id"])
++	}
++}
++
++func TestRuleHandlerHostPortNormalization(t *testing.T) {
++	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		w.WriteHeader(http.StatusOK)
++		_, _ = w.Write([]byte("ok"))
++	}))
++	defer upstream.Close()
++	upURL, err := url.Parse(upstream.URL)
++	if err != nil {
++		t.Fatal(err)
++	}
++
++	rs, err := rules.LoadHCLBytes([]byte(`
++rule "allow_example" {
++  action = "allow"
++  when {
++    http_host = ["=example.com"]
++    http_path = ["=/submit"]
++  }
++}
++rule "deny_unmatched" {
++  action = "deny"
++  when {}
++}
++`))
++	if err != nil {
++		t.Fatal(err)
++	}
++	eng := &rules.Engine{}
++	eng.Load(rs)
++
++	rh := &ruleHandler{
++		listenerAddr: "127.0.0.1:18443",
++		local:        eng,
++		defaultURL:   upURL,
++		cache:        newProxyCache(4),
++	}
++	defer rh.cache.closeAll()
++
++	cases := []struct {
++		host string
++		want int
++	}{
++		{host: "example.com", want: http.StatusOK},
++		{host: "example.com:443", want: http.StatusOK},
++		{host: "example.com:18443", want: http.StatusOK},
++		{host: "example.com:9999", want: http.StatusForbidden},
++		{host: "other.com:443", want: http.StatusForbidden},
++	}
++	for _, tc := range cases {
++		req := httptest.NewRequest("GET", "https://example.com/submit", nil)
++		req.Host = tc.host
++		rr := httptest.NewRecorder()
++		rh.ServeHTTP(rr, req)
++		if rr.Code != tc.want {
++			t.Fatalf("host %q: got status %d, want %d", tc.host, rr.Code, tc.want)
++		}
++	}
++}
+diff --git a/internal/proxy/server.go b/internal/proxy/server.go
+index 6bf47a0..290bab3 100644
+--- a/internal/proxy/server.go
++++ b/internal/proxy/server.go
+@@ -389,6 +389,11 @@ func (h *ruleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+ 	var ctxErr error
+ 	var fpErr string
+ 	if ctx, err := fingerprint.New(r); err == nil {
++		if ctx.ListenerPort == "" && h.listenerAddr != "" {
++			if _, p, perr := net.SplitHostPort(h.listenerAddr); perr == nil {
++				ctx.ListenerPort = p
++			}
++		}
+ 		reqCtx = ctx
+ 	} else {
+ 		ctxErr = err
+@@ -590,12 +595,14 @@ func (h *ruleHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+ 				SrcPort:         ev.SrcPort,
+ 				DstPort:         ev.DstPort,
+ 				Method:          ev.Method,
++				Host:            ev.Host,
+ 				Request:         ev.Request,
+ 				Headers:         ev.Headers,
+ 				Body:            ev.Body,
+ 				BodySha256:      ev.BodySha256,
+ 				ProtocolVersion: ev.ProtocolVersion,
+ 				UserAgent:       ev.UserAgent,
++				ConnID:          ev.ConnID,
+ 				JA3:             ev.JA3,
+ 				JA3Raw:          ev.JA3Raw,
+ 				JA4:             ev.JA4,
+diff --git a/internal/rules/hcl.go b/internal/rules/hcl.go
+index c9f27b1..663baee 100644
+--- a/internal/rules/hcl.go
++++ b/internal/rules/hcl.go
+@@ -78,6 +78,7 @@ var registry = map[string]FieldGetter{
+ 	"http_ja4h":   func(c *fingerprint.RequestCtx) []string { return []string{c.JA4H} },
+ 	"http_http2":  func(c *fingerprint.RequestCtx) []string { return []string{c.HTTP2} },
+ 	"http_method": func(c *fingerprint.RequestCtx) []string { return []string{c.Method} },
++	"http_host":   func(c *fingerprint.RequestCtx) []string { return []string{c.Host} },
+ 	"http_path":   func(c *fingerprint.RequestCtx) []string { return []string{c.Path} },
+ 	"client_ip": func(c *fingerprint.RequestCtx) []string {
+ 		if c.SrcIP != nil {
+@@ -472,6 +473,9 @@ func compileFieldCond(name string, vals []string) (Expr, error) {
+ 	if name == "http_path" {
+ 		return compilePathCond(vals)
+ 	}
++	if name == "http_host" {
++		return compileHostCond(vals)
++	}
+ 	getter, ok := registry[name]
+ 	if !ok {
+ 		return nil, fmt.Errorf("unknown field %s", name)
+@@ -524,6 +528,46 @@ func compileHeaderCond(name string, vals []string) (Expr, error) {
+ 	}}, nil
+ }
+ 
++func normalizeHost(rawHost, listenerPort string) string {
++	host, port, err := net.SplitHostPort(rawHost)
++	if err != nil {
++		return rawHost
++	}
++	if port == "443" || (listenerPort != "" && port == listenerPort) {
++		if strings.Contains(host, ":") {
++			return "[" + host + "]"
++		}
++		return host
++	}
++	return rawHost
++}
++
++func compileHostCond(vals []string) (Expr, error) {
++	matchers := make([]func(string) bool, 0, len(vals))
++	for _, p := range vals {
++		p = strings.TrimPrefix(p, "i:")
++		m, err := compilePattern(p, true)
++		if err != nil {
++			return nil, err
++		}
++		matchers = append(matchers, m)
++	}
++	return Cond{Matcher: func(ctx *fingerprint.RequestCtx) bool {
++		if ctx == nil {
++			return false
++		}
++		for _, val := range registry["http_host"](ctx) {
++			norm := normalizeHost(val, ctx.ListenerPort)
++			for _, m := range matchers {
++				if m(norm) {
++					return true
++				}
++			}
++		}
++		return false
++	}}, nil
++}
++
+ func compileSuricataCond(vals []string) (Expr, error) {
+ 	matchers := make([]func(string) bool, 0, len(vals))
+ 	for _, p := range vals {
+diff --git a/internal/rules/hcl_test.go b/internal/rules/hcl_test.go
+index 645b1ae..555e652 100644
+--- a/internal/rules/hcl_test.go
++++ b/internal/rules/hcl_test.go
+@@ -52,6 +52,72 @@ func TestLoadHCLAndMatch(t *testing.T) {
+ 	}
+ }
+ 
++func TestLoadHCLHttpHostMatch(t *testing.T) {
++	hcl := `rule "allow_origin_a" {
++  action = "allow"
++  when {
++    http_host = ["=origin-a.example.test"]
++    http_path = ["=/submit"]
++  }
++}
++
++rule "allow_origin_b" {
++  action = "allow"
++  when {
++    http_host = ["=api.example.test"]
++    http_path = ["=/api/v1/event"]
++  }
++}
++
++rule "deny_unmatched" {
++  action = "deny"
++  when {}
++}`
++	rs, err := LoadHCLBytes([]byte(hcl))
++	if err != nil {
++		t.Fatalf("load: %v", err)
++	}
++	eng := &Engine{}
++	eng.Load(rs)
++
++	act, _, id := eng.Eval(&fingerprint.RequestCtx{Host: "origin-a.example.test", Path: "/submit"})
++	if act != ActionAllow || id != "allow_origin_a" {
++		t.Fatalf("origin A match failed: action=%s id=%s", act, id)
++	}
++	act, _, id = eng.Eval(&fingerprint.RequestCtx{Host: "Origin-A.Example.Test", Path: "/submit"})
++	if act != ActionAllow || id != "allow_origin_a" {
++		t.Fatalf("origin A case-insensitive match failed: action=%s id=%s", act, id)
++	}
++	act, _, id = eng.Eval(&fingerprint.RequestCtx{Host: "api.example.test", Path: "/submit"})
++	if act != ActionDeny || id != "deny_unmatched" {
++		t.Fatalf("wrong-host /submit should be denied: action=%s id=%s", act, id)
++	}
++	act, _, id = eng.Eval(&fingerprint.RequestCtx{Host: "api.example.test", Path: "/api/v1/event"})
++	if act != ActionAllow || id != "allow_origin_b" {
++		t.Fatalf("origin B match failed: action=%s id=%s", act, id)
++	}
++	act, _, id = eng.Eval(&fingerprint.RequestCtx{Host: "origin-a.example.test:443", ListenerPort: "443", Path: "/submit"})
++	if act != ActionAllow || id != "allow_origin_a" {
++		t.Fatalf("explicit :443 Host should match bare rule host: action=%s id=%s", act, id)
++	}
++	act, _, id = eng.Eval(&fingerprint.RequestCtx{Host: "Origin-A.Example.Test:443", Path: "/submit"})
++	if act != ActionAllow || id != "allow_origin_a" {
++		t.Fatalf("explicit :443 case-insensitive Host should match: action=%s id=%s", act, id)
++	}
++	act, _, id = eng.Eval(&fingerprint.RequestCtx{Host: "origin-a.example.test:18443", ListenerPort: "18443", Path: "/submit"})
++	if act != ActionAllow || id != "allow_origin_a" {
++		t.Fatalf("explicit listener-port Host should match bare rule host: action=%s id=%s", act, id)
++	}
++	act, _, id = eng.Eval(&fingerprint.RequestCtx{Host: "origin-a.example.test:9999", ListenerPort: "443", Path: "/submit"})
++	if act != ActionDeny || id != "deny_unmatched" {
++		t.Fatalf("stray non-listener port should fail to match: action=%s id=%s", act, id)
++	}
++	act, _, id = eng.Eval(&fingerprint.RequestCtx{Host: "origin-a.example.test:9999", ListenerPort: "18443", Path: "/submit"})
++	if act != ActionDeny || id != "deny_unmatched" {
++		t.Fatalf("stray non-18443 port should fail to match: action=%s id=%s", act, id)
++	}
++}
++
+ func TestLoadHCLUnknownField(t *testing.T) {
+ 	hcl := `rule "bad" {
+   action = "allow"
+diff --git a/pkg/logger/logger_test.go b/pkg/logger/logger_test.go
+index 2e537ca..1d570e5 100644
+--- a/pkg/logger/logger_test.go
++++ b/pkg/logger/logger_test.go
+@@ -42,7 +42,7 @@ func TestNewRequestEvent(t *testing.T) {
+ 	}
+ 	ev := logger.NewRequestEvent(r, ctx, body)
+ 	if ev.SrcIP != "2001:db8::1" || ev.SrcPort != 1234 || ev.DstIP != "2001:db8::2" ||
+-		ev.DstPort != 443 || ev.Request != r.URL.String() || ev.Method != "POST" ||
++		ev.DstPort != 443 || ev.Host != "example.test" || ev.Request != r.URL.String() || ev.Method != "POST" ||
+ 		ev.ProtocolVersion != r.Proto || ev.UserAgent != "test-agent" {
+ 		t.Fatalf("request metadata mismatch: %+v", ev)
+ 	}
+@@ -99,7 +99,7 @@ func TestPublicLoggerSchema(t *testing.T) {
+ 		t.Fatal(err)
+ 	}
+ 	for _, key := range []string{"eventTime", "srcIP", "srcPort", "dstIP", "dstPort", "method",
+-		"request", "headers", "body", "bodySha256", "protocolVersion", "userAgent",
++		"host", "request", "headers", "body", "bodySha256", "protocolVersion", "userAgent",
+ 		"ja3", "ja3Raw", "ja4", "ja4h", "http2", "ruleID", "action", "upstream"} {
+ 		if _, ok := got[key]; !ok {
+ 			t.Errorf("missing standard key %q", key)
