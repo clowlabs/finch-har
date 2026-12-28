@@ -67,6 +67,16 @@ build:
 harness:
   status: private-reference
 
+capture:
+  status: private-reference
+  notes: docs/capture.md
+  browser: Clearcote
+  modes: [fresh, regular]
+  proxy_egress: optional-fresh-only
+  platforms:
+    windows: [har, dom]
+    macos: [har]
+
 related_public_repos:
   - https://github.com/clowlabs/synth-persona-engine
   - https://github.com/clowlabs/openchamber-skill-bundles

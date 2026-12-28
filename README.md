@@ -10,6 +10,10 @@ Follow the [setup and build instructions](AGENTS.md) to clone the pinned upstrea
 
 See [Architecture](docs/architecture.md) for how the two projects fit together and what each of the six changes does.
 
+## Capture setup
+
+See [Capture setup](docs/capture.md) for how the private toolchain records HAR and DOM artifacts.
+
 ## Upstream credit
 
 [Finch](https://github.com/0x4D31/finch) and [Fingerproxy](https://github.com/0x4D31/fingerproxy) are maintained by their respective upstream authors. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for Apache-2.0 terms and attribution.
