@@ -1,25 +1,32 @@
-# Capture setup
+# Capture setup (Clearcote-only)
+
+The capture setup uses **Clearcote only** as its capture browser. Every capture
+runs in a browser served by a standing Clearcote `serve` Chrome DevTools
+Protocol (CDP) endpoint; no local Chrome is launched and no local Chrome profile
+is created or touched.
 
 ## Browser and capture modes
 
-The capture browser runs as a standing Clearcote `serve` endpoint for the
-Chrome DevTools Protocol (CDP). Every CDP connection carries
-`?fingerprint=<seed>`, which selects a separate Clearcote-hardened browser
-profile for that identity. The setup does not create or touch a local Chrome
-profile.
+Every CDP connection carries `?fingerprint=<seed>`, which selects a separate
+Clearcote-hardened browser profile for that identity.
 
-- **Fresh:** Each run gets a new seed and a temporary profile. The profile is
-  removed on stop unless explicitly kept.
-- **Regular:** Runs reuse the seed and persistent profile for a given label,
-  preserving cookies and session state for revisit captures.
+- **Fresh:** Each run gets a new seed and a temporary identity profile. The
+  profile is removed on stop unless explicitly kept.
+- **Regular:** Runs reuse one seed per target label and keep that label's
+  identity profile, preserving cookies and session state for revisit captures.
 
 ## Recorders and platforms
 
-Windows is the primary capture host. The v0.6 HAR recorder
-(`har_record_cdp.py`) attaches using Playwright's `connect_over_cdp`. An optional
-DOM recorder (`dom_capture_cdp.py`) saves rendered HTML, structured field metadata,
-and a viewport screenshot for each distinct page state under `dom/`, with a
-`dom/manifest.jsonl` index. The macOS counterpart records HAR only.
+Windows is the primary capture host. Two CDP recorders attach to the same
+Clearcote browser:
+
+- the v0.6 HAR recorder (`har_record_cdp.py`, Playwright `connect_over_cdp`),
+  writing the HAR file;
+- an optional DOM recorder (`dom_capture_cdp.py`), saving rendered HTML,
+  structured field metadata and a viewport screenshot for each distinct page
+  state under `dom/`, with a `dom/manifest.jsonl` index.
+
+The macOS counterpart records HAR only (no DOM recorder).
 
 ## Proxy egress
 

@@ -19,4 +19,4 @@ This repository distributes two unified diffs: [Finch](../changes/finch.patch) a
 
 The patches let local tests inspect handshake metadata, request headers, routing decisions, and connection reuse alongside application responses. Public verification uses the upstream and patch tests described in the setup guide. The private HAR harness and captures are outside the scope of this repository.
 
-See [Capture setup](capture.md) for an overview of how the private toolchain records captures.
+See [Capture setup](capture.md) for the Clearcote-only capture setup: a standing Clearcote `serve` CDP browser, fresh/regular identity profiles, a v0.6 HAR recorder and an optional DOM recorder.

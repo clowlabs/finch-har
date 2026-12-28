@@ -71,6 +71,7 @@ capture:
   status: private-reference
   notes: docs/capture.md
   browser: Clearcote
+  clearcote_only: true
   modes: [fresh, regular]
   proxy_egress: optional-fresh-only
   platforms:
