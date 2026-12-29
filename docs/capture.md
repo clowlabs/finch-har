@@ -52,10 +52,11 @@ The macOS counterpart records HAR only (no DOM recorder).
 ## Proxy egress
 
 Fresh runs can optionally use a randomly selected ISP-pool route or a residential
-sticky-session route. A bundled loopback forwarder (`isp_proxy_forwarder.py`)
-adds the upstream `Proxy-Authorization` header. The only proxy settings in the
-CDP URL are the loopback proxy address and `geoip=true`; upstream credentials
-stay out of CDP URLs, logs, and capture state.
+sticky-session route. The private capture toolchain's loopback forwarder
+(`isp_proxy_forwarder.py`, not redistributed in this repository) adds the
+upstream `Proxy-Authorization` header. The only proxy settings in the CDP URL
+are the loopback proxy address and `geoip=true`; upstream credentials stay out
+of CDP URLs, logs, and capture state.
 
 ## Output and repository boundary
 

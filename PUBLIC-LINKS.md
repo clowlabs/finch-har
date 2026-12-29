@@ -8,7 +8,7 @@ This file records the exact public URLs included in the published setup package 
 | --- | --- | --- |
 | GitHub Profile | https://github.com/clowlabs | GitHub user profile root |
 | Profile Repository | https://github.com/clowlabs/clowlabs | Profile README repository (`README.md`) |
-| Setup Package | https://github.com/clowlabs/finch-har | Minimal Apache-2.0 patch setup for the patched Finch + Fingerproxy fork |
+| Setup Package | https://github.com/clowlabs/finch-har | Apache-2.0 patches for the Finch + Fingerproxy local TLS/HTTP2 fingerprint oracle and router, with Clearcote-only capture setup notes |
 | Setup Manifest | [setup-manifest.yaml](setup-manifest.yaml) | Upstream pins and patch metadata |
 | Public Repo | https://github.com/clowlabs/synth-persona-engine | Deterministic US synthetic persona generator and public-domain address/name ETL |
 | Public Repo | https://github.com/clowlabs/openchamber-skill-bundles | OpenChamber extension + CLI for managing skill bundles |
