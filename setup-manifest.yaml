@@ -79,5 +79,5 @@ capture:
     macos: [har]
 
 related_public_repos:
-  - https://github.com/clowlabs/synth-persona-engine
+  - https://github.com/clowlabs/persona-engine
   - https://github.com/clowlabs/openchamber-skill-bundles
